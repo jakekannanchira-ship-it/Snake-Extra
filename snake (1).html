@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Snake</title>
+<style>
+  :root {
+    --bg: #0b0f0a;
+    --grid: #12180f;
+    --p1: #7ee787;
+    --p1-head: #b8ffbe;
+    --p2: #6fb8ff;
+    --p2-head: #b9dcff;
+    --cpu: #ffb454;
+    --food: #ff6b57;
+    --ink: #d7e6d1;
+    --dim: #5c6b57;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Courier New', ui-monospace, monospace;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 20px;
+  }
+  h1 {
+    margin: 0;
+    letter-spacing: 0.35em;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--p1);
+    text-transform: uppercase;
+  }
+  .modes, .difficulty {
+    display: flex;
+    gap: 8px;
+  }
+  .difficulty {
+    height: 30px;
+    align-items: center;
+    opacity: 1;
+    transition: opacity 0.15s;
+  }
+  .difficulty.hidden {
+    opacity: 0;
+    pointer-events: none;
+    height: 0;
+    overflow: hidden;
+  }
+  .modes button, .difficulty button {
+    background: transparent;
+    border: 1px solid var(--dim);
+    color: var(--dim);
+    font-family: inherit;
+    padding: 6px 14px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    font-size: 11px;
+    cursor: pointer;
+    border-radius: 3px;
+  }
+  .modes button.active {
+    border-color: var(--p1);
+    color: var(--p1);
+    background: rgba(126,231,135,0.08);
+  }
+  .difficulty button.active {
+    border-color: var(--cpu);
+    color: var(--cpu);
+    background: rgba(255,180,84,0.1);
+  }
+  .hud {
+    display: flex;
+    gap: 24px;
+    font-size: 13px;
+    color: var(--dim);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .hud .p1 b { color: var(--p1-head); }
+  .hud .p2 b { color: var(--p2-head); }
+  #board {
+    background: var(--grid);
+    border: 2px solid #24301f;
+    border-radius: 4px;
+    image-rendering: pixelated;
+    box-shadow: 0 0 0 6px #0b0f0a, 0 0 30px rgba(126,231,135,0.08);
+  }
+  .msg {
+    min-height: 20px;
+    font-size: 13px;
+    color: var(--food);
+    letter-spacing: 0.08em;
+    text-align: center;
+  }
+  .controls {
+    display: flex;
+    gap: 10px;
+  }
+  button.primary {
+    background: transparent;
+    border: 1px solid var(--p1);
+    color: var(--p1);
+    font-family: inherit;
+    padding: 8px 18px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    font-size: 12px;
+    cursor: pointer;
+    border-radius: 3px;
+  }
+  button.primary:hover { background: rgba(126,231,135,0.1); }
+  .hint {
+    color: var(--dim);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-align: center;
+    line-height: 1.6;
+  }
+  .hint .p1 { color: var(--p1-head); }
+  .hint .p2 { color: var(--p2-head); }
+</style>
+</head>
+<body>
+  <h1>Snake</h1>
+  <div class="modes">
+    <button id="mode1p" class="active">1 Player (vs CPU)</button>
+    <button id="mode2p">2 Player</button>
+  </div>
+  <div class="difficulty" id="difficultyRow">
+    <button id="diffEasy">Easy</button>
+    <button id="diffMedium" class="active">Medium</button>
+    <button id="diffHard">Hard</button>
+  </div>
+  <div class="hud">
+    <div class="p1">P1 <b id="score1">0</b></div>
+    <div class="p2"><span id="p2Label">CPU</span> <b id="score2">0</b></div>
+  </div>
+  <canvas id="board" width="400" height="400"></canvas>
+  <div class="msg" id="msg"></div>
+  <div class="controls">
+    <button class="primary" id="startBtn">Start</button>
+  </div>
+  <div class="hint">
+    <span class="p1">P1: WASD</span> &middot; <span class="p2" id="p2Hint">P2: Arrow Keys</span> &middot; Space to pause
+  </div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('board');
+  const ctx = canvas.getContext('2d');
+  const cell = 20;
+  const cols = canvas.width / cell;
+  const rows = canvas.height / cell;
+
+  const score1El = document.getElementById('score1');
+  const score2El = document.getElementById('score2');
+  const p2LabelEl = document.getElementById('p2Label');
+  const p2HintEl = document.getElementById('p2Hint');
+  const msgEl = document.getElementById('msg');
+  const startBtn = document.getElementById('startBtn');
+  const mode1pBtn = document.getElementById('mode1p');
+  const mode2pBtn = document.getElementById('mode2p');
+  const difficultyRow = document.getElementById('difficultyRow');
+  const diffButtons = {
+    easy: document.getElementById('diffEasy'),
+    medium: document.getElementById('diffMedium'),
+    hard: document.getElementById('diffHard'),
+  };
+
+  let twoPlayer = false;
+  let difficulty = 'medium';
+  let p1, p2, food, loopId, speed;
+  let running = false, paused = false;
+
+  function setMode(twoP) {
+    twoPlayer = twoP;
+    mode1pBtn.classList.toggle('active', !twoP);
+    mode2pBtn.classList.toggle('active', twoP);
+    p2LabelEl.textContent = twoP ? 'P2' : 'CPU';
+    p2HintEl.textContent = twoP ? 'P2: Arrow Keys' : 'CPU: ' + difficulty;
+    difficultyRow.classList.toggle('hidden', twoP);
+    reset();
+    draw();
+  }
+
+  function setDifficulty(level) {
+    difficulty = level;
+    Object.keys(diffButtons).forEach(k => diffButtons[k].classList.toggle('active', k === level));
+    if (!twoPlayer) p2HintEl.textContent = 'CPU: ' + difficulty;
+    reset();
+    draw();
+  }
+
+  function freshSnake(x, y, dx) {
+    return {
+      body: [{x:x,y:y}, {x:x-dx,y:y}, {x:x-2*dx,y:y}],
+      dir: {x:dx, y:0},
+      nextDir: {x:dx, y:0},
+      alive: true,
+      score: 0
+    };
+  }
+
+  function reset() {
+    p1 = freshSnake(6, 7, 1);
+    p2 = freshSnake(13, 12, -1);
+    speed = 130;
+    placeFood();
+    score1El.textContent = 0;
+    score2El.textContent = 0;
+    msgEl.textContent = '';
+    running = false;
+    paused = false;
+    clearInterval(loopId);
+    startBtn.textContent = 'Start';
+  }
+
+  function placeFood() {
+    let pos, occupied;
+    do {
+      pos = { x: Math.floor(Math.random()*cols), y: Math.floor(Math.random()*rows) };
+      occupied = occupies(p1, pos) || occupies(p2, pos);
+    } while (occupied);
+    food = pos;
+  }
+
+  function occupies(snake, pos) {
+    return snake.alive && snake.body.some(s => s.x === pos.x && s.y === pos.y);
+  }
+
+  function draw() {
+    ctx.fillStyle = '#12180f';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = '#ff6b57';
+    ctx.fillRect(food.x*cell+2, food.y*cell+2, cell-4, cell-4);
+
+    drawSnake(p1, '#7ee787', '#b8ffbe');
+    drawSnake(p2, twoPlayer ? '#6fb8ff' : '#ffb454', twoPlayer ? '#b9dcff' : '#ffd9a0');
+  }
+
+  function drawSnake(snake, color, headColor) {
+    if (!snake.alive && snake.body.length === 0) return;
+    snake.body.forEach((seg, i) => {
+      ctx.fillStyle = i === 0 ? headColor : color;
+      ctx.globalAlpha = snake.alive ? 1 : 0.25;
+      ctx.fillRect(seg.x*cell+1, seg.y*cell+1, cell-2, cell-2);
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  function cellFree(pos) {
+    if (pos.x < 0 || pos.x >= cols || pos.y < 0 || pos.y >= rows) return false;
+    const hitsP1 = p1.alive && p1.body.some(s => s.x === pos.x && s.y === pos.y);
+    const hitsP2 = p2.alive && p2.body.some(s => s.x === pos.x && s.y === pos.y);
+    return !hitsP1 && !hitsP2;
+  }
+
+  // Flood-fill: how many empty cells are reachable from a position (capped for perf)
+  function openArea(start, cap) {
+    const seen = new Set();
+    const key = (p) => p.x + ',' + p.y;
+    const queue = [start];
+    seen.add(key(start));
+    let count = 0;
+    while (queue.length && count < cap) {
+      const cur = queue.pop();
+      count++;
+      [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}].forEach(d => {
+        const next = { x: cur.x + d.x, y: cur.y + d.y };
+        const k = key(next);
+        if (!seen.has(k) && cellFree(next)) {
+          seen.add(k);
+          queue.push(next);
+        }
+      });
+    }
+    return count;
+  }
+
+  function safeOptions(snake) {
+    const head = snake.body[0];
+    return [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}]
+      .filter(d => !(d.x === -snake.dir.x && d.y === -snake.dir.y))
+      .map(d => ({ d, next: { x: head.x + d.x, y: head.y + d.y } }))
+      .filter(o => cellFree(o.next));
+  }
+
+  function cpuDecide() {
+    if (!p2.alive) return;
+    const options = safeOptions(p2);
+    if (options.length === 0) { p2.nextDir = p2.dir; return; }
+
+    if (difficulty === 'easy') {
+      // Mostly random; only sometimes heads toward food; no lookahead.
+      if (Math.random() < 0.45) {
+        p2.nextDir = options[Math.floor(Math.random() * options.length)].d;
+      } else {
+        let best = options[0], bestDist = Infinity;
+        options.forEach(o => {
+          const dist = Math.abs(o.next.x - food.x) + Math.abs(o.next.y - food.y);
+          if (dist < bestDist) { bestDist = dist; best = o; }
+        });
+        p2.nextDir = best.d;
+      }
+      return;
+    }
+
+    if (difficulty === 'medium') {
+      // Greedy toward food, safe moves only, no lookahead.
+      let best = options[0], bestDist = Infinity;
+      options.forEach(o => {
+        const dist = Math.abs(o.next.x - food.x) + Math.abs(o.next.y - food.y);
+        if (dist < bestDist) { bestDist = dist; best = o; }
+      });
+      p2.nextDir = best.d;
+      return;
+    }
+
+    // hard: balance distance to food with escape room (flood fill), avoids self-trapping.
+    let best = options[0], bestScore = -Infinity;
+    options.forEach(o => {
+      const dist = Math.abs(o.next.x - food.x) + Math.abs(o.next.y - food.y);
+      const room = openArea(o.next, 60);
+      const score = room * 2 - dist;
+      if (score > bestScore) { bestScore = score; best = o; }
+    });
+    p2.nextDir = best.d;
+  }
+
+  function moveSnake(snake) {
+    if (!snake.alive) return;
+    snake.dir = snake.nextDir;
+    snake.pendingHead = { x: snake.body[0].x + snake.dir.x, y: snake.body[0].y + snake.dir.y };
+  }
+
+  function step() {
+    if (!running || paused) return;
+    if (!twoPlayer) cpuDecide();
+
+    moveSnake(p1);
+    moveSnake(p2);
+
+    [p1, p2].forEach(snake => {
+      if (!snake.alive) return;
+      const head = snake.pendingHead;
+      const outOfBounds = head.x < 0 || head.x >= cols || head.y < 0 || head.y >= rows;
+      const hitsSelf = snake.body.some(s => s.x === head.x && s.y === head.y);
+      const other = snake === p1 ? p2 : p1;
+      const hitsOther = other.alive && other.body.some(s => s.x === head.x && s.y === head.y);
+      if (outOfBounds || hitsSelf || hitsOther) snake.alive = false;
+    });
+
+    [p1, p2].forEach(snake => {
+      if (!snake.alive) return;
+      const head = snake.pendingHead;
+      snake.body.unshift(head);
+      if (head.x === food.x && head.y === food.y) {
+        snake.score += 10;
+        (snake === p1 ? score1El : score2El).textContent = snake.score;
+        placeFood();
+        speed = Math.max(60, speed - 2);
+        restartLoop();
+      } else {
+        snake.body.pop();
+      }
+    });
+
+    if (!p1.alive || !p2.alive) { endGame(); return; }
+    draw();
+  }
+
+  function endGame() {
+    running = false;
+    clearInterval(loopId);
+    draw();
+    let text;
+    if (!p1.alive && !p2.alive) text = "BOTH CRASHED — IT'S A DRAW";
+    else if (!p1.alive) text = (twoPlayer ? 'P2 WINS' : 'CPU WINS') + ' — P1 crashed';
+    else text = 'P1 WINS' + (twoPlayer ? ' — P2 crashed' : ' — CPU crashed');
+    msgEl.textContent = text;
+    startBtn.textContent = 'Restart';
+  }
+
+  function restartLoop() {
+    clearInterval(loopId);
+    loopId = setInterval(step, speed);
+  }
+
+  function togglePause() {
+    if (!running) return;
+    paused = !paused;
+    msgEl.textContent = paused ? 'PAUSED' : '';
+  }
+
+  const p1Keys = {
+    w: {x:0,y:-1}, W: {x:0,y:-1},
+    s: {x:0,y:1}, S: {x:0,y:1},
+    a: {x:-1,y:0}, A: {x:-1,y:0},
+    d: {x:1,y:0}, D: {x:1,y:0},
+  };
+  const p2Keys = {
+    ArrowUp: {x:0,y:-1},
+    ArrowDown: {x:0,y:1},
+    ArrowLeft: {x:-1,y:0},
+    ArrowRight: {x:1,y:0},
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === ' ') { e.preventDefault(); togglePause(); return; }
+
+    if (p1Keys[e.key] && p1.alive) {
+      e.preventDefault();
+      const nd = p1Keys[e.key];
+      if (!(nd.x === -p1.dir.x && nd.y === -p1.dir.y)) p1.nextDir = nd;
+      return;
+    }
+    if (twoPlayer && p2Keys[e.key] && p2.alive) {
+      e.preventDefault();
+      const nd = p2Keys[e.key];
+      if (!(nd.x === -p2.dir.x && nd.y === -p2.dir.y)) p2.nextDir = nd;
+      return;
+    }
+    if (p2Keys[e.key]) e.preventDefault();
+  });
+
+  startBtn.addEventListener('click', () => {
+    reset();
+    draw();
+    running = true;
+    restartLoop();
+    startBtn.textContent = 'Restart';
+  });
+
+  mode1pBtn.addEventListener('click', () => setMode(false));
+  mode2pBtn.addEventListener('click', () => setMode(true));
+  diffButtons.easy.addEventListener('click', () => setDifficulty('easy'));
+  diffButtons.medium.addEventListener('click', () => setDifficulty('medium'));
+  diffButtons.hard.addEventListener('click', () => setDifficulty('hard'));
+
+  setMode(false);
+})();
+</script>
+</body>
+</html>
